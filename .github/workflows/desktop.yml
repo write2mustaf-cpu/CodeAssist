@@ -186,11 +186,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
+      # Temurin publishes no 25 for windows-arm64 ("Could not find satisfied version for SemVer '25'"), so this
+      # job pins the newest LTS that does ship a jpackage-capable arm64 JDK.
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
