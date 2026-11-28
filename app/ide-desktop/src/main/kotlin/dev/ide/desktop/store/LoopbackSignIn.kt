@@ -41,9 +41,7 @@ internal class LoopbackSignIn(
         synchronized(this) {
             // A second click on a sign-in button starts over: the first browser tab is abandoned anyway.
             listener?.close()
-            listener = runCatching {
-                LoopbackRedirectListener(redirect.port, redirect.path, timeout) { url -> onRedirect(url) }.also { it.start() }
-            }.getOrElse {
+            listener = runCatching { startListener() }.getOrElse {
                 log.warn("Store sign-in listener could not start on port ${redirect.port}: ${it.message}")
                 return StoreResult.Unavailable(
                     "Sign-in needs port ${redirect.port} on this computer, and another program is using it.",
@@ -51,5 +49,24 @@ internal class LoopbackSignIn(
             }
         }
         return challenge
+    }
+
+    /**
+     * Binds the redirect listener, retrying briefly. Replacing our own listener rebinds the port we just released,
+     * and the socket does not always come free on the same tick — that is not another program's doing, so it must
+     * not be reported as one.
+     */
+    private fun startListener(): LoopbackRedirectListener {
+        var last: Throwable? = null
+        repeat(5) { attempt ->
+            runCatching {
+                LoopbackRedirectListener(redirect.port, redirect.path, timeout) { url -> onRedirect(url) }
+                    .also { it.start() }
+            }.onSuccess { return it }.onFailure {
+                last = it
+                Thread.sleep(50L * (attempt + 1))
+            }
+        }
+        throw last ?: IllegalStateException("no listener")
     }
 }

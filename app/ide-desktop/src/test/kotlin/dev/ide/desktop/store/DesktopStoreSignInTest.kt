@@ -82,7 +82,8 @@ class DesktopStoreSignInTest {
         signIn.onRedirect = { delivered.add(it) }
         assertIs<StoreResult.Ok<StoreAuthChallenge>>(signIn.begin(StoreProvider.GITHUB))
         // Starting again replaces the first listener rather than failing on its own port.
-        assertIs<StoreResult.Ok<StoreAuthChallenge>>(signIn.begin(StoreProvider.GITHUB))
+        val restarted = signIn.begin(StoreProvider.GITHUB)
+        assertIs<StoreResult.Ok<StoreAuthChallenge>>(restarted, (restarted as? StoreResult.Unavailable)?.reason ?: "")
         get(free, "/auth-callback?code=xyz")
         assertEquals("http://127.0.0.1:$free/auth-callback?code=xyz", delivered.poll(2, TimeUnit.SECONDS))
     }

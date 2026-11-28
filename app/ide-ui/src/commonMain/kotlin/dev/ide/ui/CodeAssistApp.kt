@@ -78,6 +78,17 @@ fun CodeAssistApp(
     /** A `.caproj` path handed in from outside the app (Android "Open with"). When it changes to a
      *  non-null value, the import preview opens for it. Null on desktop / normal launch. */
     importPackagePath: String? = null,
+    /** Called once [importPackagePath] has been acted on, so a host that hands in the same package twice can
+     *  clear it. The Android host keeps the path (one inbound intent), so its default is a no-op. */
+    onImportPackagePathHandled: () -> Unit = {},
+    /** A project folder handed in from outside the app (the desktop command line, Explorer's "Open with", a
+     *  second launch). Opened when it changes to a non-null value, then cleared through the host. */
+    openProjectRequest: String? = null,
+    /** Whether [openProjectRequest] should be adopted as a new project even when it is not a CodeAssist one yet. */
+    importOpenProjectRequest: Boolean = false,
+    /** Called once [openProjectRequest] has been acted on, so the host can clear it. Without that the same
+     *  path arriving twice would not re-fire, launching the same project twice being the ordinary case. */
+    onOpenProjectRequestHandled: () -> Unit = {},
     /** A store item id handed in from outside the app (a `codeassist://store/<id>` link). Opened when it
      *  changes to a non-null value. Null on desktop / normal launch. */
     openStoreItemId: String? = null,
@@ -123,7 +134,19 @@ fun CodeAssistApp(
     LaunchedEffect(state, app.settings) { state.applySettings(app.settings) }
     // A `.caproj` handed in from outside the app ("Open with"): read its preview and open the import screen.
     // Keyed on the path (the host makes each hand-off a distinct path) so it fires once per inbound package.
-    LaunchedEffect(importPackagePath) { importPackagePath?.let { app.openImportPackage(it) } }
+    LaunchedEffect(importPackagePath) {
+        importPackagePath?.let { path ->
+            app.openImportPackage(path)
+            onImportPackagePathHandled()
+        }
+    }
+    // A project folder handed in from outside the app (the desktop command line, Explorer, a second launch).
+    LaunchedEffect(openProjectRequest) {
+        openProjectRequest?.let { path ->
+            app.openProjectFromHost(path, import = importOpenProjectRequest)
+            onOpenProjectRequestHandled()
+        }
+    }
     // A store link handed in from outside the app. Cleared through the host once acted on, so tapping the
     // same link again is a fresh null -> id change and opens it again.
     LaunchedEffect(openStoreItemId) {
