@@ -7,9 +7,12 @@ import kotlin.test.assertEquals
 /** The app's data root, which a portable copy or a test run can point somewhere else. */
 class DesktopPathsTest {
 
+    /** [home] answers with absolute, normalised paths, and on Windows `/x` is a drive-relative `\x`. */
+    private fun abs(path: String): Path = Path.of(path).toAbsolutePath().normalize()
+
     @Test fun defaultsToTheCodeassistFolderInTheUserHome() {
         val home = DesktopPaths.home(env = { null }, userHome = "/home/tyron", portableRoot = null)
-        assertEquals(Path.of("/home/tyron/.codeassist"), home)
+        assertEquals(abs("/home/tyron/.codeassist"), home)
     }
 
     @Test fun theEnvironmentOverrideWins() {
@@ -18,26 +21,27 @@ class DesktopPathsTest {
             userHome = "/home/tyron",
             portableRoot = Path.of("/portable"),
         )
-        assertEquals(Path.of("/data/codeassist"), home)
+        assertEquals(abs("/data/codeassist"), home)
     }
 
     @Test fun aBlankOverrideIsIgnored() {
         val home = DesktopPaths.home(env = { "   " }, userHome = "/home/tyron", portableRoot = null)
-        assertEquals(Path.of("/home/tyron/.codeassist"), home)
+        assertEquals(abs("/home/tyron/.codeassist"), home)
     }
 
     @Test fun aPortableCopyKeepsItsDataBesideItself() {
         val home = DesktopPaths.home(env = { null }, userHome = "/home/tyron", portableRoot = Path.of("/usb/CodeAssist"))
-        assertEquals(Path.of("/usb/CodeAssist/data"), home)
+        assertEquals(abs("/usb/CodeAssist/data"), home)
     }
 
     @Test fun onlyTheFolderWithTheMarkerIsPortable() {
         val marker = DesktopPaths.PORTABLE_MARKER
+        val usb = Path.of("/usb/CodeAssist")
         val root = DesktopPaths.portableRoot(
-            candidates = listOf(Path.of("/opt/CodeAssist"), Path.of("/usb/CodeAssist")),
-            exists = { it.fileName?.toString() == marker && it.parent.toString() == "/usb/CodeAssist" },
+            candidates = listOf(Path.of("/opt/CodeAssist"), usb),
+            exists = { it.fileName?.toString() == marker && it.parent == usb },
         )
-        assertEquals(Path.of("/usb/CodeAssist"), root)
+        assertEquals(abs("/usb/CodeAssist"), root)
         assertEquals(
             null,
             DesktopPaths.portableRoot(candidates = listOf(Path.of("/opt/CodeAssist")), exists = { false }),
