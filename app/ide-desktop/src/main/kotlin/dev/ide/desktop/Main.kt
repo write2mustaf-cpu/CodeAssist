@@ -3,6 +3,7 @@ package dev.ide.desktop
 import dev.ide.ui.ext.AppKeys
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,12 +48,28 @@ import kotlin.system.exitProcess
  * for another JVM.
  */
 fun main(args: Array<String>) {
+    val startedAt = System.nanoTime()
+    try {
+        startIde(args, startedAt)
+    } catch (fatal: Throwable) {
+        // Nothing is on screen yet, so this is the only trace the user could be pointed at.
+        val home = DesktopPaths.home()
+        DesktopCrashReporter.writeCrash(home, DesktopPaths.projectsRoot(home), Thread.currentThread(), fatal)
+        exitProcess(1)
+    }
+}
+
+private fun startIde(args: Array<String>, startedAt: Long) {
     val options = DesktopCommandLine.parse(args.toList())
     options.error?.let { message ->
         System.err.println("CodeAssist: $message")
         System.err.println(DesktopCommandLine.USAGE)
         exitProcess(2)
     }
+    // `--lang ar` runs the interface in Arabic on a Windows whose display language is not: the resources and the
+    // layout direction both follow the default locale, so it is set before anything reads it.
+    options.language?.let { Locale.setDefault(Locale.forLanguageTag(it)) }
+
     when (val intent = options.intent) {
         DesktopIntent.ShowHelp -> {
             println(DesktopCommandLine.USAGE)
@@ -63,11 +80,7 @@ fun main(args: Array<String>) {
             return
         }
         is DesktopIntent.WriteDiagnostics -> {
-            // `--lang ar` runs the interface in Arabic on a Windows whose display language is not: the resources and the
-    // layout direction both follow the default locale, so it has to be set before the first composition.
-    options.language?.let { Locale.setDefault(Locale.forLanguageTag(it)) }
-
-    val home = DesktopPaths.home()
+            val home = DesktopPaths.home()
             val file = intent.output ?: DesktopDiagnostics.defaultFile(home)
             val projectsRoot = options.projectsRoot ?: DesktopPaths.projectsRoot(home)
             val report = DesktopDiagnostics.report(
@@ -103,10 +116,6 @@ fun main(args: Array<String>) {
         ?.let { Path.of(it, "android-toolchain") }
         ?.takeIf { Files.isDirectory(it) }
         ?.let { System.setProperty(BundledAndroidToolchain.DIR_PROPERTY, it.toString()) }
-
-    // `--lang ar` runs the interface in Arabic on a Windows whose display language is not: the resources and the
-    // layout direction both follow the default locale, so it has to be set before the first composition.
-    options.language?.let { Locale.setDefault(Locale.forLanguageTag(it)) }
 
     val home = DesktopPaths.home()
     // Everything the IDE logs also goes to a rotating file: a launch from Explorer has no console, so without
@@ -246,6 +255,10 @@ fun main(args: Array<String>) {
             onKeyEvent = { AppKeys.onKey(it) },
         ) {
             window.minimumSize = Dimension(SavedWindowState.MIN_WIDTH, SavedWindowState.MIN_HEIGHT)
+            // The number a slow start is diagnosed from; the picker's first frame is what the user waits for.
+            LaunchedEffect(Unit) {
+                log.info("window shown in ${(System.nanoTime() - startedAt) / 1_000_000} ms")
+            }
             // Remembered: the app state is keyed on it, so a new instance on recomposition (the title bar's height
             // changes whenever the editor is left) would start the app over and land back in the editor.
             val fileActions = remember { DesktopFileActions(backend) }

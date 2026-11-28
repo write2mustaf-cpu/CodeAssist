@@ -8,18 +8,40 @@ import kotlin.test.assertEquals
 class DesktopPathsTest {
 
     @Test fun defaultsToTheCodeassistFolderInTheUserHome() {
-        val home = DesktopPaths.home(env = { null }, userHome = "/home/tyron")
+        val home = DesktopPaths.home(env = { null }, userHome = "/home/tyron", portableRoot = null)
         assertEquals(Path.of("/home/tyron/.codeassist"), home)
     }
 
     @Test fun theEnvironmentOverrideWins() {
-        val home = DesktopPaths.home(env = { if (it == DesktopPaths.HOME_ENV) "/data/codeassist" else null }, userHome = "/home/tyron")
+        val home = DesktopPaths.home(
+            env = { if (it == DesktopPaths.HOME_ENV) "/data/codeassist" else null },
+            userHome = "/home/tyron",
+            portableRoot = Path.of("/portable"),
+        )
         assertEquals(Path.of("/data/codeassist"), home)
     }
 
     @Test fun aBlankOverrideIsIgnored() {
-        val home = DesktopPaths.home(env = { "   " }, userHome = "/home/tyron")
+        val home = DesktopPaths.home(env = { "   " }, userHome = "/home/tyron", portableRoot = null)
         assertEquals(Path.of("/home/tyron/.codeassist"), home)
+    }
+
+    @Test fun aPortableCopyKeepsItsDataBesideItself() {
+        val home = DesktopPaths.home(env = { null }, userHome = "/home/tyron", portableRoot = Path.of("/usb/CodeAssist"))
+        assertEquals(Path.of("/usb/CodeAssist/data"), home)
+    }
+
+    @Test fun onlyTheFolderWithTheMarkerIsPortable() {
+        val marker = DesktopPaths.PORTABLE_MARKER
+        val root = DesktopPaths.portableRoot(
+            candidates = listOf(Path.of("/opt/CodeAssist"), Path.of("/usb/CodeAssist")),
+            exists = { it.fileName?.toString() == marker && it.parent.toString() == "/usb/CodeAssist" },
+        )
+        assertEquals(Path.of("/usb/CodeAssist"), root)
+        assertEquals(
+            null,
+            DesktopPaths.portableRoot(candidates = listOf(Path.of("/opt/CodeAssist")), exists = { false }),
+        )
     }
 
     @Test fun theFilesLiveUnderTheHome() {

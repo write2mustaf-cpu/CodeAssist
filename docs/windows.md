@@ -28,7 +28,9 @@ packaged toolchain is the x64 one, which Windows runs under emulation.
 
 1. Run `CodeAssist-<version>-windows-x64-setup.exe` and follow the wizard. It installs into
    `%LOCALAPPDATA%\CodeAssist` for the current user, so no administrator prompt appears.
-2. Or unzip the portable build and run `CodeAssist.exe` from the folder.
+2. Or unzip the portable build and run `CodeAssist.exe` from the folder. To keep that copy's projects, settings and
+   logs beside itself (a USB stick, a second machine), create an empty file named `codeassist.portable` next to
+   `CodeAssist.exe`: the app then uses `data\` in that folder instead of `%USERPROFILE%\.codeassist`.
 3. Uninstall from **Settings → Apps → Installed apps → CodeAssist**, or run the uninstaller the wizard placed in the
    installation folder. Projects are **not** deleted: they live in your user folder (below).
 
@@ -71,7 +73,8 @@ Double-clicking a `.caproj` project package opens its import preview.
 | `%USERPROFILE%\.codeassist\desktop-window.properties` | Window size, position and maximized state. |
 | `%USERPROFILE%\.codeassist\prefs.properties` | Settings: theme, editor, AI and the rest. |
 
-`CODESASSIST_HOME` overrides the root, which is how a portable copy can keep its data on the stick.
+A portable copy with `codeassist.portable` beside `CodeAssist.exe` uses `data\` in its own folder instead.
+`CODESASSIST_HOME` overrides both, which is what a script or a test run uses.
 
 ## Logs and diagnostics
 
@@ -172,7 +175,9 @@ JDK أو Android Studio أو Android SDK.
 ### التثبيت والنسخة المحمولة والإزالة
 
 1. شغّل ملف `setup.exe` واتبع المعالج؛ يثبّت في `%LOCALAPPDATA%\CodeAssist` دون صلاحيات مدير.
-2. أو فك ضغط النسخة المحمولة وشغّل `CodeAssist.exe` منها.
+2. أو فك ضغط النسخة المحمولة وشغّل `CodeAssist.exe` منها. ولإبقاء مشاريع تلك النسخة وإعداداتها وسجلاتها بجانبها
+   (ذاكرة USB أو جهاز آخر) أنشئ ملفًا فارغًا باسم `codeassist.portable` بجوار `CodeAssist.exe`، فيستخدم التطبيق
+   المجلد `data\` داخلها بدل `%USERPROFILE%\.codeassist`.
 3. للإزالة: الإعدادات ← التطبيقات ← التطبيقات المثبتة ← CodeAssist. لا تُحذف المشاريع لأنها محفوظة في مجلد المستخدم.
 
 ### سطر الأوامر
