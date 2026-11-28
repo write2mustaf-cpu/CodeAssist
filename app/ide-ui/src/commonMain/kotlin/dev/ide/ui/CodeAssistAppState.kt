@@ -754,6 +754,30 @@ class CodeAssistAppState(
         scope.launch { if (backend.projects.openProject(project.rootPath)) enterEditor() }
     }
 
+    /**
+     * Open a project folder handed in from outside the app: the desktop command line, Explorer's "Open with", or
+     * a second launch. A CodeAssist project opens as usual; a Gradle/Android folder is adopted when the host asked
+     * for that, and anything else reports the import error instead of silently doing nothing.
+     */
+    fun openProjectFromHost(path: String, import: Boolean = false) {
+        resumeSuperseded = true
+        scope.launch {
+            if (!import && backend.projects.openProject(path)) {
+                enterEditor()
+                return@launch
+            }
+            when (backend.projects.inspectProjectFolder(path)) {
+                UiProjectFolderKind.CODE_ASSIST ->
+                    if (backend.projects.openProject(path)) enterEditor() else importError = ImportError.GradleFailed("")
+                UiProjectFolderKind.GRADLE -> {
+                    importBusy = true
+                    runImport(path, convert = false)
+                }
+                UiProjectFolderKind.UNKNOWN -> importError = ImportError.GradleFailed("")
+            }
+        }
+    }
+
     fun deleteProject(project: ProjectInfo) {
         scope.launch {
             backend.projects.deleteProject(project.rootPath)

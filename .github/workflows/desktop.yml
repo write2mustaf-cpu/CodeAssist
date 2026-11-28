@@ -4,14 +4,20 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Override the version the installers carry (default: versionName in app/ide-android)"
+        required: false
+        type: string
 
-# Build the standalone desktop IDE (:ide-desktop) for Windows (an .msi installer and a portable .zip of the same
-# app image) and Linux x64 (a .deb and a portable .tar.gz). jpackage cannot cross-build, so each OS has its own
-# runner. The app bundles its own Java runtime and an Android toolchain (android.jar, aapt2; D8 and apksigner
-# in-process), so it needs nothing installed. Linux is x64 only: Google publishes the Linux aapt2 for x86_64 alone.
+# Build the standalone desktop IDE (:ide-desktop) for Windows (an .exe installer, an .msi installer and a portable
+# .zip of the same app image) and Linux x64 (a .deb and a portable .tar.gz). jpackage cannot cross-build, so each OS
+# has its own runner. The app bundles its own Java runtime and an Android toolchain (android.jar, aapt2; D8 and
+# apksigner in-process), so it needs nothing installed.
 #
 # The smoke tests prove that claim on the packaged bits: each builds an APK with the app's own runtime and toolchain
-# while every Android SDK location is hidden. On a published release every file is attached to it.
+# while every Android SDK location is hidden. On a published release every file is attached to it, with checksums
+# and a source archive.
 env:
   # Starts Gradle; the daemon itself runs on the JBR 21 SDK from gradle-daemon-jvm.properties (it has jpackage).
   JAVA_VERSION: "25"
@@ -51,6 +57,12 @@ jobs:
         with:
           packages: "platform-tools platforms;android-36 platforms;android-36.1 build-tools;36.0.0"
 
+      # The .exe installer is an Inno Setup script, so the build machine needs Inno Setup's compiler on PATH.
+      - name: Install Inno Setup (for the .exe installer)
+        run: |
+          choco install innosetup --no-progress -y
+          echo "C:\\Program Files (x86)\\Inno Setup 6" >> "$GITHUB_PATH"
+
       - name: Disable Kotlin incremental compilation (CI)
         run: |
           mkdir -p ~/.gradle
@@ -62,11 +74,20 @@ jobs:
           if [ "${{ github.event_name }}" = "release" ]; then
             v="${{ github.event.release.tag_name }}"
             echo "flag=-PdesktopVersion=${v#v}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ inputs.version }}" ]; then
+            echo "flag=-PdesktopVersion=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build the installer and app image
+      # The desktop host's own unit tests first (the launcher, the single-instance guard, the window state, the
+      # log file), then the installers and the app image.
+      - name: Tests
         run: >
-          ./gradlew :ide-desktop:packageMsi :ide-desktop:createDistributable :build-cli:jar
+          ./gradlew :ide-desktop:test
+          ${{ steps.version.outputs.flag }} --console=plain --stacktrace
+
+      - name: Build the installers and app image
+        run: >
+          ./gradlew :ide-desktop:packageMsi :ide-desktop:packageExe :ide-desktop:createDistributable :build-cli:jar
           ${{ steps.version.outputs.flag }} --console=plain --stacktrace
 
       # The packaged runtime and toolchain, with no Android SDK reachable: ANDROID_HOME/ANDROID_SDK_ROOT unset and
@@ -106,8 +127,8 @@ jobs:
             echo "$template APK: $(du -h "$apk" | cut -f1)"
           done
 
-      # Two downloads, not one: most people want only the installer. The portable build is the app folder itself
-      # (the artifact download zips it); a release gets it as a .zip next to the .msi.
+      # Three downloads: the .exe installer most people want, the .msi a managed deployment wants, and the portable
+      # build (the app folder itself). A release also gets checksums and the source tree the binaries came from.
       - name: Collect the files
         id: files
         run: |
@@ -118,8 +139,12 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           mkdir -p dist
           cp "$msi" "dist/$name-windows-x64.msi"
+          exe=$(ls "$out"/exe/*.exe | head -1)
+          cp "$exe" "dist/$name-windows-x64-setup.exe"
+          (cd "$out/app" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/$name-windows-x64-portable.zip" CodeAssist > /dev/null)
           if [ "${{ github.event_name }}" = "release" ]; then
-            (cd "$out/app" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/$name-windows-x64-portable.zip" CodeAssist > /dev/null)
+            git archive --format=zip --prefix="CodeAssist-$name/" -o "dist/$name-source.zip" HEAD
+            (cd dist && sha256sum * > SHA256SUMS.txt)
           fi
           ls -lh dist
 
@@ -127,16 +152,99 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.files.outputs.name }}-windows-x64-installer
-          path: dist/*.msi
+          path: |
+            dist/*.msi
+            dist/*.exe
           if-no-files-found: error
-          compression-level: 0 # an .msi is already compressed
+          compression-level: 0 # installers are already compressed
           retention-days: 30
 
       - name: Upload the portable build
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.files.outputs.name }}-windows-x64-portable
-          path: app/ide-desktop/build/compose/binaries/main/app/
+          path: dist/*-portable.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber
+
+  # Windows on ARM is best-effort: the runner, the JDK and Skiko all support it, but Google publishes no ARM64
+  # aapt2, so the packaged toolchain is the x64 one and runs under Windows' emulation. It is marked
+  # continue-on-error so an ARM64-only failure cannot block the x64 release.
+  windows-arm64:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    name: Windows ARM64 (experimental)
+    runs-on: windows-11-arm
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 platforms;android-36.1 build-tools;36.0.0"
+
+      - name: Install Inno Setup (for the .exe installer)
+        run: |
+          choco install innosetup --no-progress -y
+          echo "C:\\Program Files (x86)\\Inno Setup 6" >> "$GITHUB_PATH"
+
+      - name: Disable Kotlin incremental compilation (CI)
+        run: |
+          mkdir -p ~/.gradle
+          echo "kotlin.incremental=false" >> ~/.gradle/gradle.properties
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            v="${{ github.event.release.tag_name }}"
+            echo "flag=-PdesktopVersion=${v#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the installers and app image
+        run: >
+          ./gradlew :ide-desktop:packageMsi :ide-desktop:packageExe :ide-desktop:createDistributable
+          ${{ steps.version.outputs.flag }} --console=plain --stacktrace
+
+      - name: Collect the files
+        id: files
+        run: |
+          set -euo pipefail
+          out=app/ide-desktop/build/compose/binaries/main
+          msi=$(ls "$out"/msi/*.msi | head -1)
+          name=$(basename "$msi" .msi)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          cp "$msi" "dist/$name-windows-arm64.msi"
+          cp "$(ls "$out"/exe/*.exe | head -1)" "dist/$name-windows-arm64-setup.exe"
+          (cd "$out/app" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/$name-windows-arm64-portable.zip" CodeAssist > /dev/null)
+          if [ "${{ github.event_name }}" = "release" ]; then
+            (cd dist && sha256sum * > SHA256SUMS-arm64.txt)
+          fi
+          ls -lh dist
+
+      - name: Upload the ARM64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.files.outputs.name }}-windows-arm64
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
 
@@ -186,6 +294,8 @@ jobs:
           if [ "${{ github.event_name }}" = "release" ]; then
             v="${{ github.event.release.tag_name }}"
             echo "flag=-PdesktopVersion=${v#v}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ inputs.version }}" ]; then
+            echo "flag=-PdesktopVersion=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build the package and app image

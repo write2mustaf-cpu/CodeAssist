@@ -54,6 +54,11 @@ If something you need is missing, open an issue. It helps to know what people ar
 The Play build and the GitHub APK are signed with different keys, so one can't be installed over the
 other.
 
+The Windows release is a self-contained program: a `.exe` installer, an `.msi` for managed deployment and a
+portable `.zip`, each bundling its own Java runtime and Android toolchain. It opens a project from Explorer,
+a shortcut or the command line, keeps one IDE per user, and writes a diagnostics report on demand. See
+[docs/windows.md](docs/windows.md) for installation, data locations, logs and the Arabic/RTL notes.
+
 ## How it works
 
 Gradle is too heavy to run on a phone, so CodeAssist keeps its own project model. Each module's build is a

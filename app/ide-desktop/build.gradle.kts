@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.time.LocalDate
 
 // Desktop launcher: a JVM Compose application that wires the framework together. It initializes
 // platform-core, opens a project through project-model-impl, drives analysis/completion through
@@ -147,6 +148,43 @@ val desktopVersion: String = providers.gradleProperty("desktopVersion").orNull
         ?.groupValues?.get(1)
     ?: error("no versionName in app/ide-android/build.gradle.kts; pass -PdesktopVersion")
 
+// jpackage's Windows packages accept a three-component numeric version only (255.255.65535), so a suffix or a
+// fourth component would fail packaging rather than ship a slightly different number. Named apart from the DSL's
+// `packageVersion` property: inside `nativeDistributions { }` that name resolves to the property, and
+// `packageVersion = packageVersion` would silently be a self-assignment that keeps the Gradle project version.
+val desktopPackageVersion: String = run {
+    val parts = desktopVersion.split('.', '-', '+').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+    (parts + List(3) { 0 }).take(3).joinToString(".")
+}
+
+// --- The version the app reports ---------------------------------------------------------------
+// `--version`, the diagnostics report and the crash files read the same number the installers carry. There is no
+// BuildConfig in a JVM module, so it is generated like StoreConfig above.
+val buildDate: String = LocalDate.now().toString()
+val generateBuildInfo by tasks.registering {
+    val outputDir = layout.buildDirectory.dir("generated/buildInfo/kotlin")
+    inputs.property("version", desktopVersion)
+    inputs.property("buildDate", buildDate)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().file("dev/ide/desktop/BuildInfo.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            package dev.ide.desktop
+
+            /** Generated from Gradle properties; see app/ide-desktop/build.gradle.kts. Do not edit. */
+            object BuildInfo {
+                const val VERSION: String = "$desktopVersion"
+                const val BUILD_DATE: String = "$buildDate"
+            }
+
+            """.trimIndent(),
+        )
+    }
+}
+kotlin.sourceSets.main { kotlin.srcDir(generateBuildInfo) }
+
 // Every module of the JDK that packages the app (the Gradle daemon's JBR, which the plugin links from), less the
 // JetBrains Runtime's embedded Chromium and its OpenGL bindings: nothing here uses them, and on Windows JCEF alone
 // is ~270 MB (libcef.dll, dxcompiler.dll, resources.pak). Read from jmods/ since the set differs per OS.
@@ -161,9 +199,12 @@ compose.desktop {
     application {
         mainClass = "dev.ide.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            // Msi and Exe are both installers: the .exe (Inno Setup) is the one most Windows users expect, the .msi
+            // is what a managed deployment installs. The app image `createDistributable` builds is the portable
+            // build, which carries its own CodeAssist.exe launcher and needs no installation at all.
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "CodeAssist"
-            packageVersion = desktopVersion
+            packageVersion = desktopPackageVersion
             description = "Android and Kotlin IDE"
             vendor = "CodeAssist"
             // The bundled runtime is also the JDK user projects compile and complete against, and kotlinc needs
@@ -182,6 +223,15 @@ compose.desktop {
                 // written to at runtime anyway.
                 perUserInstall = true
                 dirChooser = true
+                // The app is a GUI: a console window behind it would be noise. A packaged GUI program has no
+                // console to print to either, which is why `--diagnostics` writes a report and opens the logs
+                // folder rather than printing a path nobody would see.
+                console = false
+                msiPackageVersion = desktopPackageVersion
+                exePackageVersion = desktopPackageVersion
+                // Double-clicking an exported project package opens it in the IDE (see `openImportPackage`). The
+                // launcher receives the path and hands it to the UI as an import request.
+                fileAssociation("caproj", "CodeAssist project package", "application/x-codeassist-project")
                 // Keeps upgrades replacing the installed version instead of installing beside it. Never change it.
                 upgradeUuid = "6f0d3c1e-8a4b-4e2f-9c7d-2b5a1e8f4c90"
             }

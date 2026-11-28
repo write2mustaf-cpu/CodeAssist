@@ -47,6 +47,9 @@ and follow the links into each subsystem.
   Java and Android pipelines, and the Gradle compatibility layer.
 - [github-action.md](github-action.md) — building CodeAssist projects in CI: the `codeassist` headless
   launcher and the `codeassist-build` GitHub Action over it.
+- [windows.md](windows.md) — the Windows desktop release: the `.exe`/`.msi`/portable artifacts, the command
+  line, where data and logs live, diagnostics and crash reports, building on Windows, and the Arabic/RTL
+  notes.
 - [custom-build-plugins.md](custom-build-plugins.md): the step-by-step guide to extending the build.
   Writing a task, contributing it to an existing pipeline, generating source, Kotlin compiler plugins,
   Run-picker rows, and bringing your own build system and project model.
