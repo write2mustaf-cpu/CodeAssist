@@ -259,6 +259,18 @@ private fun startIde(args: Array<String>, startedAt: Long) {
             LaunchedEffect(Unit) {
                 log.info("window shown in ${(System.nanoTime() - startedAt) / 1_000_000} ms")
             }
+            // A frozen window in a packaged app leaves no trace by itself: name the stall and its stack, and let
+            // the backend blame an installed plugin (the report the Android watchdog sends as well).
+            val mainThreadWatchdog = remember {
+                startMainThreadWatchdog { frames, durationMs ->
+                    runCatching {
+                        backend.reportMainStall(frames, durationMs, System.nanoTime() / 1_000_000, foreground = true)
+                    }
+                }
+            }
+            DisposableEffect(mainThreadWatchdog) {
+                onDispose { mainThreadWatchdog.stop() }
+            }
             // Remembered: the app state is keyed on it, so a new instance on recomposition (the title bar's height
             // changes whenever the editor is left) would start the app over and land back in the editor.
             val fileActions = remember { DesktopFileActions(backend) }

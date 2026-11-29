@@ -21,6 +21,9 @@ interface IdeBackend {
     /** Files & VFS: the workspace tree and file/directory operations. */
     val files: FileService
 
+    /** Unsaved editor buffers, restored after a crash. Defaults to [DraftService.None] for hosts without storage. */
+    val drafts: DraftService get() = DraftService.None
+
     /** The notification center. Defaults to [NotificationService.Unsupported] for hosts without storage. */
     val notifications: NotificationService get() = NotificationService.Unsupported
 

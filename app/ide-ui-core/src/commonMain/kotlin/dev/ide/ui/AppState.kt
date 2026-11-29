@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.text.TextRange
+import dev.ide.ui.backend.DraftService
 import dev.ide.ui.backend.IdeBackend
 import dev.ide.ui.backend.NodeKind
 import dev.ide.ui.backend.defaultExpandedTreeIds
@@ -183,10 +184,22 @@ class OpenFile(
     var savedText: String = initial
         private set
 
+    /** Bumped on every buffer edit: a debounced draft writer re-arms on it while [modified] stays true. */
+    var editTick by mutableStateOf(0)
+        private set
+
     init {
         // The session owns the buffer and its diagnostics (it shifts them on every edit). The tab only needs
         // the edit signal for save-state: mark dirty in O(1); the precise revert-to-saved check is deferred.
-        session.onTextEdit = { modified = true }
+        session.onTextEdit = {
+            modified = true
+            editTick++
+        }
+    }
+
+    /** The buffer came from an unsaved hot-exit draft, so the tab is dirty against the text on disk. */
+    fun markRestoredDraft() {
+        modified = true
     }
 
     /** The current buffer text, materialized lazily from the rope. Debounce reads — don't call per keystroke. */
@@ -317,6 +330,7 @@ class IdeUiState(
      */
     suspend fun runSessionEffects(): Unit = coroutineScope {
         launch { restoreAndPersistTabs() }
+        launch { persistDrafts() }
         launch { publishActiveEditor() }
         launch { publishSelection() }
         launch { persistTreeExpansion() }
@@ -433,6 +447,25 @@ class IdeUiState(
             val snapshot = tabsSnapshot() // read the Compose session state on the main thread,
             withContext(ioDispatcher) { backend.projects.saveOpenTabs(snapshot) } // then write off it
         }
+    }
+
+    /**
+     * Snapshot every dirty buffer to the draft store, debounced: a crash, a kill or a power loss then costs at
+     * most the last [DRAFT_DEBOUNCE_MS] of typing, and the next open of that path restores it as a dirty tab.
+     * The text is materialized on the main thread (the editor's rope is not thread-safe) and written off it.
+     */
+    private suspend fun persistDrafts() {
+        if (backend.drafts === DraftService.None) return
+        snapshotFlow { openFiles.filter { it.modified }.map { it.path to it.editTick } }
+            .drop(1)
+            .collectLatest {
+                delay(DRAFT_DEBOUNCE_MS.milliseconds)
+                val dirty = openFiles.filter { it.modified }.map { it.path to it.text }
+                if (dirty.isEmpty()) return@collectLatest
+                withContext(ioDispatcher) {
+                    dirty.forEach { (path, text) -> runCatching { backend.drafts.write(path, text) } }
+                }
+            }
     }
 
     // Editor-lifecycle events for plugins: the engine republishes these on the message bus
@@ -1134,11 +1167,17 @@ class IdeUiState(
             active?.let { if (syncTabsFromDisk(listOf(it))) analysisEpoch++ }
             return
         }
-        val text = withContext(ioDispatcher) { backend.files.readFile(path) }
+        val (text, draft) = withContext(ioDispatcher) {
+            backend.files.readFile(path) to runCatching { backend.drafts.read(path) }.getOrNull()
+        }
         // A second tap on the same row may have opened it while we were reading — focus it, don't duplicate.
         if (focusOpenTab(path)) return
-        backend.editor.documentLoaded(path, text)
-        openFiles.add(OpenFile(path, name, text))
+        val restored = draft?.takeIf { it != text }
+        if (draft != null && restored == null) withContext(ioDispatcher) { backend.drafts.discard(path) }
+        val tab = OpenFile(path, name, restored ?: text)
+        if (restored != null) tab.markRestoredDraft()
+        backend.editor.documentLoaded(path, tab.text)
+        openFiles.add(tab)
         activeIndex = openFiles.lastIndex
         backend.editor.onFileOpened(path) // a genuinely new tab (focus path returned above), for plugin events
     }
@@ -1365,6 +1404,7 @@ class IdeUiState(
         } catch (_: Exception) {
             return
         }
+        runCatching { backend.drafts.discard(file.path) }
         file.onSaved(text)
     }
 
@@ -1395,6 +1435,7 @@ class IdeUiState(
             val disk = readTabText(file.path) ?: return@launch
             if (file !in openFiles) return@launch
             file.applyExternalText(disk)
+            runCatching { backend.drafts.discard(file.path) }
             backend.editor.documentLoaded(file.path, disk)
             analysisEpoch++
         }
@@ -2001,6 +2042,9 @@ class IdeUiState(
         const val CONSOLE_TOOL_WINDOW = "console"
         private const val RECENT_LIMIT = 50
         private const val CLOSED_TAB_LIMIT = 30
+
+        /** See [persistDrafts]: how long a dirty buffer must sit still before it is snapshotted. */
+        private const val DRAFT_DEBOUNCE_MS = 1_500L
 
         /** App preferences: the docked left / right pane widths in dp, as last dragged. */
         const val LEFT_PANE_WIDTH_PREF = "sidebar.leftWidth"

@@ -138,6 +138,9 @@ class KotlinPreviewLowering(
         override fun fileDeclaringType(fqn: String): PreviewFileModel? =
             service.sourceFileDeclaringType(fqn)?.let(::loweredFile)
 
+        override fun filesDeclaringType(fqn: String): List<PreviewFileModel> =
+            service.sourceFilesDeclaringType(fqn).mapNotNull(::loweredFile)
+
         override fun filesDeclaringFunction(name: String): List<PreviewFileModel> =
             service.sourceFilesDeclaringFunction(name).mapNotNull(::loweredFile)
     }
@@ -147,6 +150,9 @@ class KotlinPreviewLowering(
     fun lazyDeclProvider(): LazyPreviewDeclProvider = object : LazyPreviewDeclProvider {
         override fun fileDeclaringType(fqn: String): PreviewLazyFile? =
             service.sourceFileDeclaringType(fqn)?.let(::lazyFile)
+
+        override fun filesDeclaringType(fqn: String): List<PreviewLazyFile> =
+            service.sourceFilesDeclaringType(fqn).mapNotNull(::lazyFile)
 
         override fun filesDeclaringFunction(name: String): List<PreviewLazyFile> =
             service.sourceFilesDeclaringFunction(name).mapNotNull(::lazyFile)
