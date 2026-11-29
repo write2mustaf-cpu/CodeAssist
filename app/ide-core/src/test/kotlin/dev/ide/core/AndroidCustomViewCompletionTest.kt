@@ -28,6 +28,8 @@ class AndroidCustomViewCompletionTest {
     private fun awaitIndexed(ide: IdeServices, timeoutMs: Long = 180_000) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (ide.indexStatus.value.message != "Indexed" && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        val status = ide.indexStatus.value.message
+        if (status != "Indexed") throw AssertionError("indexing did not finish within ${timeoutMs}ms (status: $status)")
     }
 
     @Test

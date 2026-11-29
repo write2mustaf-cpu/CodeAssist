@@ -36,6 +36,23 @@ window that stops painting, or the process being killed with unsaved work.
   while the shipped constant is `11-23`, so the suite was red before any of the above landed. Corrected to the
   shipped value; the 9 tests in that class pass.
 
+### Fixed (idle CPU, diagnostics, test helper)
+
+- **An idle window burned a core on the seasonal decoration** (`ide-ui-components`, `ide-ui`). The winter and
+  Halloween art — the drifting snow behind Home, the rocking snowman, the bobbing ghost — ran on
+  `rememberInfiniteTransition`, which asks the renderer for a frame every frame. Measured on the desktop build
+  with Skiko's software renderer, an idle project list held the AWT event thread at **98.7% of a core**; with
+  the season forced off it was 0%. Decoration now advances on an 80 ms tick (`rememberAmbientRamp`), stops
+  writing when the window loses focus, and pauses once pointer and keyboard have been quiet for 20 s
+  (`AmbientActivity`), which takes the same idle window to **0%**. The art resumes on the next event.
+- **The diagnostics report carried no history** (`ide-desktop`). `--diagnostics` read only the current
+  process's in-memory log ring, so a report written after a crash — or by the flag itself — said
+  `Recent log (0 of 0 records) (empty)` while `logs/codeassist.log` held thousands of lines. The report now
+  carries the tail of the log file (400 lines, read line by line so a multi-megabyte log is not loaded whole).
+- **A test helper swallowed its own timeout** (`ide-core`, tests). `awaitIndexed` in
+  `AndroidCustomViewCompletionTest` and `XmlLayoutInspectionE2ETest` stopped waiting at its deadline and
+  carried on, so a stalled index surfaced as a confusing assertion failure. It now fails with the index status.
+
 ### Added
 
 - `DraftService` (read/write/discard, with a `None` implementation) on the backend aggregator, implemented by

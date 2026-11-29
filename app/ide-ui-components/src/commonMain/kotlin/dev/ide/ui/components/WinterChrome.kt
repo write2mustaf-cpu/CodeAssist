@@ -1,11 +1,5 @@
 package dev.ide.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -14,9 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -27,6 +19,7 @@ import dev.ide.ui.theme.LocalSeason
 import dev.ide.ui.theme.Season
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -56,11 +49,13 @@ fun WinterBackdrop(modifier: Modifier = Modifier) {
     val hills = if (dark) Color.White.copy(alpha = 0.035f) else Color(0xFF6E7A9A).copy(alpha = 0.07f)
     val fall = remember { mutableFloatStateOf(0f) }
     val flakes = remember { snowOf(Random(1225), BACKDROP_FLAKES) }
-    val motion = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-    LaunchedEffect(motion > 0f) {
-        if (motion <= 0f) return@LaunchedEffect
+    val activity = LocalAmbientActivity.current
+    val running = ambientMotionRunning()
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
         while (true) {
             delay(SNOW_TICK_MS)
+            if (activity.isIdle()) continue
             // Not wrapped: flakes fall at different speeds, so no single period brings them all back to the
             // start, and wrapping would make every one of them jump. A float holds days of this exactly enough.
             fall.floatValue += SNOW_TICK_MS.toFloat() / SNOW_CYCLE_MS
@@ -87,8 +82,7 @@ fun WinterBackdrop(modifier: Modifier = Modifier) {
  */
 @Composable
 fun FrostySnowman(size: Dp, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "snowman")
-    val rock = t.animateFloat(-1f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Reverse), label = "rock")
+    val rock = -cos(rememberAmbientRamp(ROCK_CYCLE_MS) * 2f * PI.toFloat())
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Canvas(modifier.size(size)) {
         val ground = this.size.height * 0.94f
@@ -101,7 +95,7 @@ fun FrostySnowman(size: Dp, modifier: Modifier = Modifier) {
             Offset(this.size.width / 2f, ground),
             this.size.height * 0.92f,
             outline = if (dark) Color(0x00000000) else Color(0x26000000),
-            tilt = rock.value * 3f,
+            tilt = rock * 3f,
         )
     }
 }
@@ -135,6 +129,8 @@ internal fun snowOf(r: Random, count: Int): List<Flake> = List(count) {
 }
 
 private const val BACKDROP_FLAKES = 26
+/** One full rock of the snowman, matching the tween the infinite transition used to run. */
+private const val ROCK_CYCLE_MS = 2_600L
 private const val SNOW_TICK_MS = 80L
 /** How long a flake at speed 1 takes to cross the whole screen. */
 private const val SNOW_CYCLE_MS = 30_000L
