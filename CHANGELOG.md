@@ -38,6 +38,12 @@ window that stops painting, or the process being killed with unsaved work.
 
 ### Fixed (idle CPU, diagnostics, test helper)
 
+- **One non-UTF-8 byte in the log dropped the whole log from the report** (`ide-desktop`). `tailOf` read the
+  file with a strict UTF-8 reader, so a tool printing in a Windows console codepage — or a multi-byte character
+  cut in half by a kill — made the read throw and the report fall back to `no log file`, losing the history that
+  explains the crash. The tail is now decoded with replacement: the bad character becomes `?`, the rest of the
+  log survives. Verified by a test that writes invalid bytes around Arabic lines (it fails without the fix).
+
 - **An idle window burned a core on the seasonal decoration** (`ide-ui-components`, `ide-ui`). The winter and
   Halloween art — the drifting snow behind Home, the rocking snowman, the bobbing ghost — ran on
   `rememberInfiniteTransition`, which asks the renderer for a frame every frame. Measured on the desktop build

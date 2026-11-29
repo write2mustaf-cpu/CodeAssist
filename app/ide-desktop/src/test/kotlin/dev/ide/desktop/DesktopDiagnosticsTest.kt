@@ -29,6 +29,19 @@ class DesktopDiagnosticsTest {
     }
 
     @Test
+    fun aLogWithANonUtf8ByteStillReportsTheLinesAroundIt() {
+        // A Windows tool writing in its console codepage, or a multi-byte character cut by a kill: one bad byte
+        // must cost that character, not the whole report.
+        val log = dir.resolve("codeassist.log")
+        val text = "first line\nتسجيل بالعربية\n" + "cut: \u00FF\u00FE\n" + "last line\n"
+        Files.write(log, text.toByteArray(Charsets.ISO_8859_1))
+        val report = DesktopDiagnostics.report(home = dir, projectsRoot = null, logFile = log, recentRecords = 10)
+        assertTrue("last line" in report, "the tail was dropped because of one bad byte")
+        assertTrue("first line" in report)
+        assertFalse("no log file" in report)
+    }
+
+    @Test
     fun aMissingLogSaysSoInsteadOfPretendingTheRunWasClean() {
         val report = DesktopDiagnostics.report(home = dir, projectsRoot = null, logFile = dir.resolve("none.log"))
         assertTrue("no log file" in report)

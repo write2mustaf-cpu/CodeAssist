@@ -89,11 +89,20 @@ internal object DesktopDiagnostics {
         }
     }
 
-    /** The last [max] lines of [file], read line by line so a multi-megabyte log does not land in memory. */
+    /**
+     * The last [max] lines of [file], read line by line so a multi-megabyte log does not land in memory.
+     *
+     * Decoded with replacement, not strictly: a tool's output that is not UTF-8 (a Windows console codepage, a
+     * truncated multi-byte character from a kill) would otherwise make `useLines` throw mid-file and the report
+     * fall back to "no log file" — losing the entire history over one bad byte.
+     */
     private fun tailOf(file: Path, max: Int): List<String> = runCatching {
         if (!Files.isRegularFile(file)) return@runCatching emptyList<String>()
         val kept = ArrayDeque<String>(max)
-        Files.newBufferedReader(file).useLines { lines ->
+        val decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+        java.io.InputStreamReader(Files.newInputStream(file), decoder).buffered().useLines { lines ->
             lines.forEach {
                 kept.addLast(it)
                 if (kept.size > max) kept.removeFirst()
