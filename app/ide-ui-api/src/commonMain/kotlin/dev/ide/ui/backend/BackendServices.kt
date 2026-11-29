@@ -14,6 +14,24 @@ import kotlinx.coroutines.flow.StateFlow
 // Files / VFS
 // ---------------------------------------------------------------------------
 
+/**
+ * Unsaved editor buffers, kept outside the project so a crash, a kill or a power loss does not lose typed work.
+ * Keyed by the tab's absolute path; the UI writes a buffer while it is dirty and drops it once the file is saved
+ * or reloaded from disk. Hosts without persistence inherit the no-op.
+ */
+interface DraftService {
+    /** Replace the stored draft for [path] with [text]. */
+    fun write(path: String, text: String) {}
+
+    /** The stored draft for [path], or null when none (or it could not be read). */
+    fun read(path: String): String? = null
+
+    /** Forget the draft for [path] (it was saved, or the user chose the disk copy). */
+    fun discard(path: String) {}
+
+    object None : DraftService
+}
+
 /** The workspace file tree and file/directory operations. */
 interface FileService {
     /** The workspace as a tree, shaped by [mode] (curated project view or the raw filesystem). */

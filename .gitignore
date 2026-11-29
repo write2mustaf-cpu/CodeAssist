@@ -78,6 +78,10 @@ discord_release_*.md
 .platform/*.jar
 .platform/sdks.json
 .platform/libraries.json
+# Per-machine UI state: settings.properties records absolute paths and the expanded tree, so committing it
+# leaks this machine's layout and rewrites the file on every open. debug.ks is scratch output.
+.platform/settings.properties
+.platform/debug.ks
 
 # Supabase backend for the Projects Store (untracked: migrations, keys, admin page)
 supabase/

@@ -177,6 +177,9 @@ class ProjectManager private constructor(
     /** Per plugin id, directories it kept data in before it had a `privateDataDir`; see [PluginLeftovers]. */
     legacyPluginDirs: Map<String, List<Path>> = emptyMap(),
 ) {
+    /** The app's data home: settings, caches, and the unsaved-buffer drafts. */
+    val home: Path get() = homeDir
+
     private val pluginPrivateRoot: Path = pluginPrivateDataRoot ?: homeDir.resolve("plugin-private")
     private val pluginDataRoot: Path = homeDir.resolve("plugin-data")
 

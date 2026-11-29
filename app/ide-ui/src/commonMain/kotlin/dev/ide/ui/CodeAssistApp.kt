@@ -2,6 +2,8 @@ package dev.ide.ui
 
 import dev.ide.ui.platform.AppLanguage
 import dev.ide.ui.components.BuildSuccessBats
+import dev.ide.ui.components.AmbientActivity
+import dev.ide.ui.components.LocalAmbientActivity
 import dev.ide.ui.components.WinterBuildFx
 import dev.ide.ui.components.HalloweenBuildFx
 import dev.ide.ui.theme.LocalSeason
@@ -26,6 +28,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import dev.ide.ui.ads.BuildAdInterstitial
 import dev.ide.ui.ads.LocalAds
@@ -210,11 +214,14 @@ fun CodeAssistApp(
             // Read once per composition of the root: a session that crosses midnight into the season picks it up
             // on the next settings change or launch, which is soon enough for a decoration.
             val season = if (app.settings.seasonalTouches) app.calendarSeason() else null
+            // Pointer and key activity, so decoration stops once the user has been away a while.
+            val ambientActivity = remember { AmbientActivity() }
             // Translations of the text the backend writes in English (lessons, templates, settings pages).
             val backendText = dev.ide.ui.screens.rememberBackendText()
             CompositionLocalProvider(
                 dev.ide.ui.screens.LocalBackendText provides backendText,
                 LocalSeason provides season,
+                LocalAmbientActivity provides ambientActivity,
                 dev.ide.ui.holiday.LocalHolidayLedger provides app.holidayLedger,
                 LocalAds provides app.adController,
                 LocalHostFileActions provides fileActions,
@@ -240,7 +247,17 @@ fun CodeAssistApp(
                     // double Shift) and, last, any key nothing inside consumed. On Android this also runs before
                     // Compose's own Tab focus traversal, which would otherwise eat Ctrl+Tab.
                     Surface(
-                        Modifier.fillMaxSize().onPreviewKeyEvent(AppKeys::onPreviewKey).onKeyEvent(AppKeys::onKey),
+                        Modifier.fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                        ambientActivity.markActive()
+                                    }
+                                }
+                            }
+                            .onPreviewKeyEvent { ambientActivity.markActive(); AppKeys.onPreviewKey(it) }
+                            .onKeyEvent { ambientActivity.markActive(); AppKeys.onKey(it) },
                         color = MaterialTheme.colorScheme.background,
                     ) {
                         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {

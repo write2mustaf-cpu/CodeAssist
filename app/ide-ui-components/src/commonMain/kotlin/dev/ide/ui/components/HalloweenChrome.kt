@@ -1,11 +1,5 @@
 package dev.ide.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -101,10 +95,9 @@ fun HalloweenBackdrop(modifier: Modifier = Modifier) {
  */
 @Composable
 fun HauntedGhost(size: Dp, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "ghost")
-    val bob = t.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "bob")
+    val bob = rememberAmbientRamp(GHOST_CYCLE_MS)
     Canvas(modifier.size(size)) {
-        val phase = bob.value * 2f * PI.toFloat()
+        val phase = bob * 2f * PI.toFloat()
         val w = this.size.width * 0.62f
         val lift = sin(phase) * this.size.height * 0.05f
         val groundY = this.size.height * 0.94f
@@ -184,5 +177,7 @@ fun SeasonalNavGlyph(glyph: SeasonalGlyph, selected: Boolean, size: Dp, tint: Co
     }
 }
 
+/** One bob of the ghost, matching the tween the infinite transition used to run. */
+private const val GHOST_CYCLE_MS = 2_400L
 private const val FOG_TICK_MS = 80L
 private const val FOG_CYCLE_MS = 60_000L

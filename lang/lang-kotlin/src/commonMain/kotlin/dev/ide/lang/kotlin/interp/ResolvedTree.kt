@@ -633,6 +633,10 @@ interface PreviewDeclProvider {
      *  matches — a constructor callee carries only the simple name), or null when none does. */
     fun fileDeclaringType(fqn: String): PreviewFileModel?
 
+    /** Every lowered file declaring type [fqn]. Defaults to the single-file answer; overridden where a
+     *  Kotlin Multiplatform `expect`/`actual` pair shares one FQN across files. */
+    fun filesDeclaringType(fqn: String): List<PreviewFileModel> = listOfNotNull(fileDeclaringType(fqn))
+
     /** The lowered files declaring a top-level function named [name] — a call may resolve to one defined in
      *  another file/module. */
     fun filesDeclaringFunction(name: String): List<PreviewFileModel>
@@ -675,6 +679,11 @@ interface PreviewLazyFile {
  *  across an entry module + its dependency modules' analyzers). */
 interface LazyPreviewDeclProvider {
     fun fileDeclaringType(fqn: String): PreviewLazyFile?
+
+    /** Every file declaring type [fqn]; overridden for `expect`/`actual` pairs (see
+     *  [PreviewDeclProvider.filesDeclaringType]). */
+    fun filesDeclaringType(fqn: String): List<PreviewLazyFile> = listOfNotNull(fileDeclaringType(fqn))
+
     fun filesDeclaringFunction(name: String): List<PreviewLazyFile>
 }
 
@@ -698,6 +707,7 @@ fun PreviewFileModel.asLazy(): PreviewLazyFile = object : PreviewLazyFile {
 /** Adapt an eager [PreviewDeclProvider] to the lazy contract (compat for existing providers/tests). */
 fun PreviewDeclProvider.asLazy(): LazyPreviewDeclProvider = object : LazyPreviewDeclProvider {
     override fun fileDeclaringType(fqn: String) = this@asLazy.fileDeclaringType(fqn)?.asLazy()
+    override fun filesDeclaringType(fqn: String) = this@asLazy.filesDeclaringType(fqn).map { it.asLazy() }
     override fun filesDeclaringFunction(name: String) = this@asLazy.filesDeclaringFunction(name).map { it.asLazy() }
 }
 
@@ -784,16 +794,34 @@ fun expandPreviewModel(seed: PreviewFileModel, maxFiles: Int, provider: LazyPrev
     fun requestType(rawName: String?) {
         val name = rawName?.trimStart('.')?.takeIf { it.isNotBlank() } ?: return
         val simple = name.substringAfterLast('.')
-        // Already merged (possibly as a bystander) → make sure its bodies are scanned, nothing to pull.
-        (classesByFqn[name] ?: classesByFqn.values.firstOrNull { it.simpleName == simple })
-            ?.let { enqueueClass(it); return }
-        if (!requestedTypes.add(name)) return
-        val file = provider.fileDeclaringType(name) ?: return
-        if (file.path == seed.path || !admit(file)) return
-        val matched = file.classesFor(name)
-        if (matched.isEmpty()) return
-        matched.forEach { c -> classesByFqn.getOrPut(c.fqn) { c } }
-        enqueueClass(matched.first())
+        val hasBodies: (ResolvedClass) -> Boolean = { c ->
+            c.methods.isNotEmpty() || c.initSteps.isNotEmpty() || c.secondaryCtors.isNotEmpty() ||
+                c.enumEntries.isNotEmpty()
+        }
+        // Already merged (possibly as a bystander) → make sure its bodies are scanned, nothing to pull. A
+        // bodiless declaration (a Kotlin Multiplatform `expect class`) is NOT final: its `actual` in another
+        // file is the implementation the preview must run, so fall through and look for it.
+        val merged = classesByFqn[name] ?: classesByFqn.values.firstOrNull { it.simpleName == simple }
+        if (merged != null && hasBodies(merged)) {
+            enqueueClass(merged)
+            return
+        }
+        if (!requestedTypes.add(name)) {
+            merged?.let(::enqueueClass)
+            return
+        }
+        val files = provider.filesDeclaringType(name)
+            .ifEmpty { listOfNotNull(provider.fileDeclaringType(name)) }
+            .filter { it.path == seed.path || admit(it) }
+        val declared = files.mapNotNull { f -> f.classesFor(name).takeIf { it.isNotEmpty() } }
+        // The concrete declaration wins over a bodiless `expect` sharing the FQN: most lowered members.
+        val concrete = declared.maxByOrNull { cs -> cs.first().methods.size }
+        concrete?.forEach { c ->
+            val current = classesByFqn[c.fqn]
+            if (current == null || c.methods.size > current.methods.size) classesByFqn[c.fqn] = c
+        }
+        val target = concrete?.firstOrNull() ?: merged ?: return
+        enqueueClass(classesByFqn[target.fqn] ?: target)
     }
     /** Merge [fn] (from [file], under program key [key]) and scan its body. */
     fun merge(file: PreviewLazyFile, key: String, fn: ResolvedFunction) {

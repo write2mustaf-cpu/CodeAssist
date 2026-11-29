@@ -76,11 +76,40 @@ internal object DesktopDiagnostics {
             appendLine("  [$index] ${b.width}x${b.height} at (${b.x}, ${b.y})")
         }
         appendLine()
-        appendLine("Recent log (${minOf(recentRecords, Log.recent().size)} of ${Log.recent().size} records)")
-        val records = Log.recent().takeLast(recentRecords)
-        if (records.isEmpty()) appendLine("  (empty)")
-        else records.forEach { append(formatLogRecord(it)) }
+        // The file first: a report is written by a fresh process (or after a crash), whose own ring is empty,
+        // and the history that explains the problem is the previous run's.
+        val lines = logFile?.let { tailOf(it, recentRecords) }.orEmpty()
+        if (lines.isNotEmpty()) {
+            appendLine("Recent log (last ${lines.size} lines of $logFile)")
+            lines.forEach { appendLine("  $it") }
+        } else {
+            val records = Log.recent().takeLast(recentRecords)
+            appendLine("Recent log (${records.size} records, no log file)")
+            if (records.isEmpty()) appendLine("  (empty)") else records.forEach { append(formatLogRecord(it)) }
+        }
     }
+
+    /**
+     * The last [max] lines of [file], read line by line so a multi-megabyte log does not land in memory.
+     *
+     * Decoded with replacement, not strictly: a tool's output that is not UTF-8 (a Windows console codepage, a
+     * truncated multi-byte character from a kill) would otherwise make `useLines` throw mid-file and the report
+     * fall back to "no log file" — losing the entire history over one bad byte.
+     */
+    private fun tailOf(file: Path, max: Int): List<String> = runCatching {
+        if (!Files.isRegularFile(file)) return@runCatching emptyList<String>()
+        val kept = ArrayDeque<String>(max)
+        val decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+        java.io.InputStreamReader(Files.newInputStream(file), decoder).buffered().useLines { lines ->
+            lines.forEach {
+                kept.addLast(it)
+                if (kept.size > max) kept.removeFirst()
+            }
+        }
+        kept.toList()
+    }.getOrDefault(emptyList())
 
     /** Writes [text] to [file], creating the directory; returns [file] (or null when it could not be written). */
     fun write(file: Path, text: String): Path? = runCatching {

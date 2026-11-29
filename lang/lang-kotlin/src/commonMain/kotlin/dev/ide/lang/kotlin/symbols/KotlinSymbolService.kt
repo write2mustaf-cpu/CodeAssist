@@ -834,6 +834,18 @@ class KotlinSymbolService(
         return previewSourceFile(raw?.ctx?.path)
     }
 
+    /** EVERY source file declaring type [fqn] (exact FQN, else by simple name), for the cross-file preview
+     *  expander. A Kotlin Multiplatform `expect class` and its platform `actual` share one FQN, so
+     *  [sourceFileDeclaringType] can return the bodiless `expect` while the body to run lives in the `actual`;
+     *  the expander needs both candidates to pick the concrete one. */
+    fun sourceFilesDeclaringType(fqn: String): List<PreviewSourceFile> {
+        val m = model()
+        val simple = fqn.substringAfterLast('.')
+        val exact = m.files.filter { f -> f.classes.any { it.fqn == fqn } }
+        val files = exact.ifEmpty { m.files.filter { f -> f.classes.any { it.simpleName == simple } } }
+        return files.mapNotNull { previewSourceFile(it.ctx.path) }.distinctBy { it.file.path }
+    }
+
     /** The source files declaring a top-level CALLABLE named [name] — a function (INCLUDING a top-level
      *  extension function, which a preview may call cross-file: `"x".shout()` where `fun String.shout()` lives in
      *  a sibling file) OR a non-extension top-level property — for cross-file preview lowering. A property read

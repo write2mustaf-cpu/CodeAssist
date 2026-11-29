@@ -17,6 +17,7 @@ import dev.ide.ui.backend.BuildService
 import dev.ide.ui.backend.DependencyService
 import dev.ide.ui.backend.DiagnosticsService
 import dev.ide.ui.backend.EditorService
+import dev.ide.ui.backend.DraftService
 import dev.ide.ui.backend.FileService
 import dev.ide.ui.backend.ModuleService
 import dev.ide.ui.backend.SigningService
@@ -35,6 +36,7 @@ import dev.ide.core.backend.BlockBackend
 import dev.ide.core.backend.BuildBackend
 import dev.ide.core.backend.CustomizationBackend
 import dev.ide.core.backend.DependencyBackend
+import dev.ide.core.backend.DraftBackend
 import dev.ide.core.backend.IconBackend
 import dev.ide.core.backend.DiagnosticsBackend
 import dev.ide.core.backend.EditorBackend
@@ -402,6 +404,9 @@ class IdeServicesBackend(
     // (engineDispatcher / scheduler / epochs / engineScope) because the extracted impls build their engine-
     // backed flows in their constructors via `engineFlow`, which reads that state — so it must already exist.
     override val files: FileService = FileBackend(this)
+
+    private val draftsBackend: DraftService? by lazy { manager?.let { DraftBackend(it.home) } }
+    override val drafts: DraftService get() = draftsBackend ?: DraftService.None
 
     /**
      * The notification center, persisted under the app's storage root.

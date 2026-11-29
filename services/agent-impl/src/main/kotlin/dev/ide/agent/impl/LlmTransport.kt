@@ -2,6 +2,8 @@ package dev.ide.agent.impl
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.delay
@@ -23,6 +25,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
@@ -78,9 +81,17 @@ class LlmHttpException(
 ) : RuntimeException(message, cause)
 
 /** The default transport. One [OkHttpClient] with streaming-friendly timeouts (no read/call timeout so a
- *  long generation is not cut off); runs the same on desktop JVM and ART. */
+ *  long generation is not cut off); runs the same on desktop JVM and ART.
+ *
+ *  A read timeout cannot be used here: a reasoning model may legitimately go minutes between deltas. What is
+ *  NOT legitimate is a stream that has DIED — a half-open connection after a network switch or a suspend, where
+ *  no EOF ever arrives and the turn would wait forever. That is what [idleTimeoutMs] bounds. */
 class OkHttpLlmTransport(
     client: OkHttpClient? = null,
+    /** No event at all for this long fails the stream as retryable. 0 disables the guard. */
+    private val idleTimeoutMs: Long = DEFAULT_STREAM_IDLE_MS,
+    /** Test seam: builds the SSE factory instead of [EventSources.createFactory]. */
+    private val eventSources: ((OkHttpClient) -> EventSource.Factory)? = null,
 ) : LlmTransport {
     private val http: OkHttpClient = client ?: OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -103,7 +114,8 @@ class OkHttpLlmTransport(
         }
     }
 
-    private fun factoryFor(caPem: String?): EventSource.Factory = EventSources.createFactory(clientFor(caPem))
+    private fun factoryFor(caPem: String?): EventSource.Factory =
+        eventSources?.invoke(clientFor(caPem)) ?: EventSources.createFactory(clientFor(caPem))
 
     /**
      * Retries a transient pre-stream failure (rate limit, overload, 5xx, network) with exponential backoff,
@@ -137,6 +149,24 @@ class OkHttpLlmTransport(
     }
 
     private fun rawSse(request: SseRequest): Flow<String> = callbackFlow {
+        val lastEventAt = AtomicLong(System.nanoTime())
+        val idleWatchdog = if (idleTimeoutMs > 0) launch {
+            val pollMs = (idleTimeoutMs / 4).coerceIn(250L, 15_000L)
+            while (isActive) {
+                delay(pollMs)
+                val silentMs = (System.nanoTime() - lastEventAt.get()) / 1_000_000
+                if (silentMs >= idleTimeoutMs) {
+                    close(
+                        LlmHttpException(
+                            "The model stopped responding: no data for ${idleTimeoutMs / 1000}s.",
+                            retryable = true,
+                            kind = LlmErrorKind.NETWORK,
+                        ),
+                    )
+                    break
+                }
+            }
+        } else null
         val httpRequest = Request.Builder()
             .url(request.url)
             .post(request.jsonBody.toRequestBody(jsonMedia))
@@ -145,7 +175,12 @@ class OkHttpLlmTransport(
             .build()
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                lastEventAt.set(System.nanoTime())
+            }
+
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                lastEventAt.set(System.nanoTime())
                 // Backpressure onto OkHttp's reader thread rather than dropping deltas.
                 trySendBlocking(data)
             }
@@ -160,7 +195,10 @@ class OkHttpLlmTransport(
         }
 
         val eventSource = factoryFor(request.caCertificatePem).newEventSource(httpRequest, listener)
-        awaitClose { eventSource.cancel() }
+        awaitClose {
+            eventSource.cancel()
+            idleWatchdog?.cancel()
+        }
     }
 
     override suspend fun get(url: String, headers: Map<String, String>, caCertificatePem: String?): String = withContext(Dispatchers.IO) {
@@ -219,6 +257,9 @@ class OkHttpLlmTransport(
     }
 
     private companion object {
+        /** See [OkHttpLlmTransport.idleTimeoutMs]. Generous: Anthropic pings, and long reasoning pauses are real. */
+        const val DEFAULT_STREAM_IDLE_MS: Long = 180_000
+
         const val MAX_RETRIES = 3
         const val MIN_DELAY_MS = 500L
         const val MAX_AUTO_WAIT_MS = 20_000L
