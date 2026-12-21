@@ -155,3 +155,11 @@ them can use any license.
 
 The license covers the code, not the name. A modified build needs its own name, icon and application id: see
 [TRADEMARKS.md](TRADEMARKS.md).
+
+---
+
+## حقوق الملكية والاستناد / Copyright & Attribution
+
+© 2026 **مصطفى أبو محمد** — التعديلات في هذا المستودع. الشيفرة الأصلية حقوقها لمؤلفيها وفق
+ترخيص المشروع. يُمنع انتحال هوية المؤلفين الأصليين أو إزالة إشعارات حقوقهم.
+التفاصيل في [COPYRIGHT.md](COPYRIGHT.md).
